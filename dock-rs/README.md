@@ -722,6 +722,9 @@ lettura lenta non ferma le altre e l'interfaccia non blocca mai il disegno.
   valida, già in uso da un altro programma, errore di Windows). La scorciatoia
   si cambia con «Rileva scorciatoia» (deve avere Ctrl, Alt o Shift più un tasto)
   e «Prova scorciatoia» apre e chiude il launcher come farebbe la scorciatoia.
+  «Riattiva scorciatoia» chiede al dock di registrare di nuovo i tasti (utile
+  dopo un riavvio o se un'altra app li aveva presi); le combinazioni comuni del
+  sistema (Ctrl+C, Alt+F4, …) vengono rifiutate già mentre si scelgono.
 - **«Ricevuti» non mostra niente o non arriva la notifica**: la dock guarda la
   data di modifica del file (di base `ricevuti.json` accanto a `dock.json`,
   vedi `nokk.ricevuti_path`) ogni 5 secondi e lo legge solo quando cambia. Se

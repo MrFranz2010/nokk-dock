@@ -595,6 +595,15 @@ pub fn reload_hotkey() {
     HOTKEY_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Riattiva manualmente la scorciatoia del launcher (pulsante o comando
+/// «Riattiva scorciatoia»): chiede al thread di registrare di nuovo i tasti e,
+/// su Windows, rimette lo stato in attesa finché la registrazione non torna.
+pub fn reactivate_hotkey() {
+    #[cfg(windows)]
+    set_hotkey_status(crate::launcher::HotkeyStatus::Pending);
+    reload_hotkey();
+}
+
 /// Attesa tra due tentativi se Windows rifiuta la scorciatoia (per esempio
 /// perché la usa un altro programma che poi si chiude).
 const HOTKEY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -862,6 +871,8 @@ pub enum TrayAction {
     Toggle,
     /// Apre la finestra «Chiedi a NOKK».
     Ask,
+    /// Riattiva la scorciatoia globale del launcher.
+    ReactivateHotkey,
     /// Chiude il dock.
     Quit,
 }
@@ -935,9 +946,10 @@ pub fn start_tray(ctx: &eframe::egui::Context) -> bool {
 
     let toggle = MenuItem::new("Apri o chiudi il pannello", true, None);
     let ask = MenuItem::new("Chiedi a NOKK", true, None);
+    let reactivate = MenuItem::new("Riattiva scorciatoia", true, None);
     let quit = MenuItem::new("Esci", true, None);
     let separator = PredefinedMenuItem::separator();
-    let Ok(menu) = Menu::with_items(&[&toggle, &ask, &separator, &quit]) else {
+    let Ok(menu) = Menu::with_items(&[&toggle, &ask, &reactivate, &separator, &quit]) else {
         return false;
     };
     let Ok(icon) = tray_icon::Icon::from_rgba(tray_icon_rgba(), 32, 32) else {
@@ -963,6 +975,7 @@ pub fn start_tray(ctx: &eframe::egui::Context) -> bool {
         _icon: tray,
         toggle: toggle.id().clone(),
         ask: ask.id().clone(),
+        reactivate: reactivate.id().clone(),
         quit: quit.id().clone(),
     };
     // L'icona vive solo sul thread dell'interfaccia, come vuole la tray.
@@ -977,6 +990,7 @@ struct TrayState {
     _icon: tray_icon::TrayIcon,
     toggle: tray_icon::menu::MenuId,
     ask: tray_icon::menu::MenuId,
+    reactivate: tray_icon::menu::MenuId,
     quit: tray_icon::menu::MenuId,
 }
 
@@ -1002,6 +1016,8 @@ pub fn poll_tray() -> Vec<TrayAction> {
                 actions.push(TrayAction::Quit);
             } else if event.id == state.ask {
                 actions.push(TrayAction::Ask);
+            } else if event.id == state.reactivate {
+                actions.push(TrayAction::ReactivateHotkey);
             } else if event.id == state.toggle {
                 actions.push(TrayAction::Toggle);
             }

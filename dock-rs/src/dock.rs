@@ -2758,12 +2758,19 @@ impl Dock {
                         None
                     });
                     if let Some(combo) = pressed {
-                        section(&mut self.root, "launcher")["hotkey"] =
-                            Value::String(combo.clone());
-                        self.hotkey_capture = false;
-                        self.save();
-                        crate::native::reload_hotkey();
-                        self.notice = Some(format!("Scorciatoia del launcher: {combo}"));
+                        if crate::launcher::is_reserved_hotkey(&combo) {
+                            self.hotkey_capture = false;
+                            self.notice = Some(format!(
+                                "Combinazione «{combo}» già in uso dal sistema o da un'altra app: scegline un'altra."
+                            ));
+                        } else {
+                            section(&mut self.root, "launcher")["hotkey"] =
+                                Value::String(combo.clone());
+                            self.hotkey_capture = false;
+                            self.save();
+                            crate::native::reload_hotkey();
+                            self.notice = Some(format!("Scorciatoia del launcher: {combo}"));
+                        }
                     }
                 }
                 // Stato vero della scorciatoia globale: attiva oppure spenta,
@@ -2787,6 +2794,13 @@ impl Dock {
                         } else {
                             "Non riesco ad avviare il launcher.".to_owned()
                         });
+                    }
+                    if chip(ui, "Riattiva scorciatoia", false, &palette) {
+                        crate::native::reactivate_hotkey();
+                        self.notice = Some(
+                            "Riattivazione della scorciatoia richiesta: controlla lo stato qui sotto."
+                                .to_owned(),
+                        );
                     }
                 });
                 self.size_slider(
@@ -3324,6 +3338,14 @@ impl eframe::App for Dock {
                     ctx.request_repaint();
                 }
                 crate::native::TrayAction::Ask => self.open_ask_window(false),
+                crate::native::TrayAction::ReactivateHotkey => {
+                    crate::native::reactivate_hotkey();
+                    self.notice = Some(
+                        "Riattivazione della scorciatoia richiesta: controlla lo stato in Impostazioni → Launcher."
+                            .to_owned(),
+                    );
+                    ctx.request_repaint();
+                }
                 crate::native::TrayAction::Quit => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }

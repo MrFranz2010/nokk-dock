@@ -164,7 +164,7 @@ impl HotkeyStatus {
                 "Scorciatoia non attiva: «{combo}» non è una combinazione valida. Sceglila di nuovo con «Rileva scorciatoia»."
             ),
             Self::InUse(combo) => format!(
-                "Scorciatoia non attiva: «{combo}» è già in uso da un altro programma. Scegli un'altra combinazione."
+                "Scorciatoia non attiva: «{combo}» è già in uso da un altro programma. Scegli un'altra combinazione oppure usa «Riattiva scorciatoia»."
             ),
             Self::Failed(combo, code) => format!(
                 "Scorciatoia non attiva: Windows non ha accettato «{combo}» (codice errore {code}). Scegli un'altra combinazione."
@@ -333,6 +333,32 @@ pub fn hotkey_from_keys(key: egui::Key, mods: &egui::Modifiers) -> Option<String
     parts.push(name);
     let text = parts.join("+");
     parse_hotkey(&text).map(|_| text)
+}
+
+/// Combinazioni comuni del sistema o delle applicazioni che non vanno usate per
+/// il launcher: vengono rifiutate già mentre si scelgono i tasti, così non si
+/// prende una scorciatoia già in uso da un altro programma.
+pub fn reserved_hotkeys() -> &'static [&'static str] {
+    &[
+        "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Ctrl+S",
+        "Ctrl+P", "Ctrl+W", "Ctrl+T", "Ctrl+N", "Ctrl+O", "Ctrl+F", "Ctrl+H",
+        "Ctrl+R", "Ctrl+L", "Alt+F4", "Alt+Tab", "Ctrl+Alt+Del",
+        "Ctrl+Shift+Esc", "Win+R", "Win+E", "Win+D", "Win+L",
+    ]
+}
+
+/// Vero se la combinazione è una di quelle riservate dal sistema o dalle app.
+pub fn is_reserved_hotkey(text: &str) -> bool {
+    let normalized = text.trim().to_ascii_lowercase().replace(' ', "");
+    reserved_hotkeys()
+        .iter()
+        .any(|combo| combo.to_ascii_lowercase().replace(' ', "") == normalized)
+}
+
+/// Vero se la combinazione si può usare per il launcher: valida per
+/// `parse_hotkey` e non riservata.
+pub fn hotkey_candidate_ok(text: &str) -> bool {
+    parse_hotkey(text).is_some() && !is_reserved_hotkey(text)
 }
 
 // ---------------------------------------------------------------- fuzzy
@@ -4801,6 +4827,19 @@ mod tests {
         assert!(!HotkeyStatus::Pending.is_active());
         assert!(!HotkeyStatus::Unsupported.is_active());
         assert!(HotkeyStatus::Unsupported.message().contains("solo su Windows"));
+    }
+
+    #[test]
+    fn reserved_hotkeys_are_rejected_and_common_combos_accepted() {
+        assert!(crate::launcher::is_reserved_hotkey("Ctrl+C"));
+        assert!(crate::launcher::is_reserved_hotkey("ctrl + c"));
+        assert!(crate::launcher::is_reserved_hotkey("Alt+F4"));
+        assert!(!crate::launcher::is_reserved_hotkey("Ctrl+Alt+Space"));
+        assert!(!crate::launcher::is_reserved_hotkey("Ctrl+Shift+K"));
+        assert!(!crate::launcher::hotkey_candidate_ok("Ctrl+C"));
+        assert!(crate::launcher::hotkey_candidate_ok("Ctrl+Alt+Space"));
+        assert!(!crate::launcher::hotkey_candidate_ok("Banana"));
+        assert!(!crate::launcher::reserved_hotkeys().is_empty());
     }
 
     #[test]
