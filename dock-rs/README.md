@@ -286,8 +286,9 @@ Comandi del primo giro:
 - **Ricerca web**: Google, YouTube, Wikipedia, GitHub con «g», «yt», «wiki»,
   «gh», «google», «youtube»… oppure «cerca su google <testo>»; con testo libero
   il launcher propone anche «Cerca su Google» e «Chiedi a NOKK».
-- **Calcolatrice**: «12*(3+4)» mostra 84 e Invio copia il risultato; il parser
-  è scritto a mano (nessun eval di script) e rifiuta input strani.
+- **Calcolatrice**: «12*(3+4)» mostra 84 e Invio copia il risultato; «15% di 80»
+  calcola la percentuale. Il parser è scritto a mano (nessun eval di script) e
+  rifiuta input strani.
 - **Sistema**: blocca schermo, sospendi, spegni, riavvia (spegnimento e riavvio
   chiedono conferma), Gestione attività, Impostazioni Windows, cattura schermo.
 - **Musica**: play/pausa, successivo, precedente, apri Spotify e «riproduci la
@@ -334,7 +335,7 @@ scorciatoie e le parole chiave è nel launcher: scrivi **`?`** oppure scegli
   alla riapertura. I timer attivi compaiono come risultati (sezione «Timer»,
   anche a ricerca vuota): Invio li annulla. Annulla anche la sveglia già
   scaduta? No: se non c'è più vuol dire che è già suonata.
-- **Conversioni di unità**: «10 km in miglia», «72 f in c», «1 gb in mb»,
+- **Conversioni di unità**: «10 km in miglia», «25 gradi in fahrenheit», «2 ore in minuti», «72 f in c», «1 gb in mb»,
   «100 km/h in mph», «1 h in min», «-40 f in c», «1,5 km in m», con le forme
   brevi «u 10km mi», «converti 5 kg in lb». Lunghezze, pesi, temperature,
   velocità, dati (1 KB = 1024 byte, come Windows) e tempo; Invio copia il

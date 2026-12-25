@@ -686,11 +686,44 @@ pub fn app_prefix(query: &str) -> Option<String> {
 
 // ---------------------------------------------------------------- calcolatrice
 
+/// Riconosce «15% di 80», «15% of 80», «15% 80» e calcola la percentuale.
+fn parse_percentage_of(input: &str) -> Option<f64> {
+    let lower = input.to_lowercase();
+    let idx = lower.find('%')?;
+    let left = input[..idx].trim();
+    let mut rest = input[idx + 1..].trim().to_owned();
+    let rest_lower = rest.to_lowercase();
+    let mut matched = false;
+    for prefix in ["di", "of", "del", "della"] {
+        if rest_lower.starts_with(prefix) {
+            rest = rest[prefix.len()..].trim().to_owned();
+            matched = true;
+            break;
+        }
+    }
+    if !matched {
+        return None;
+    }
+    if left.is_empty() || rest.is_empty() {
+        return None;
+    }
+    let x: f64 = left.parse().ok()?;
+    let y: f64 = rest.parse().ok()?;
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    Some(x / 100.0 * y)
+}
+
 /// Calcola un'espressione aritmetica senza eval di script.
 /// `None` se l'input non è un'espressione valida (lettere strane, divisione
 /// per zero, parentesi aperte…).
 pub fn calculate(input: &str) -> Option<f64> {
-    let chars: Vec<char> = input.trim().chars().collect();
+    let trimmed = input.trim();
+    if let Some(value) = parse_percentage_of(trimmed) {
+        return Some(value);
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
     if chars.is_empty() || !chars.iter().any(|ch| ch.is_ascii_digit()) {
         return None;
     }
@@ -4602,6 +4635,13 @@ mod tests {
         ] {
             assert_eq!(calculate(bad), None, "input: {bad}");
         }
+    }
+
+    #[test]
+    fn calculator_handles_percentages_and_conversions() {
+        assert_eq!(calculate("15% di 80"), Some(12.0));
+        assert_eq!(calculate("15% of 80"), Some(12.0));
+        assert_eq!(calculate("7 % 4"), Some(3.0));
     }
 
     #[test]

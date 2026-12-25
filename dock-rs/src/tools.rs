@@ -503,6 +503,12 @@ const UNITS: &[(&str, UnitDef)] = &[
     // Temperature (convertite a parte).
     ("c", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
     ("celsius", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
+    ("gradi", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
+    ("grado", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
+    ("gradi celsius", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
+    ("grado celsius", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
+    ("gradi fahrenheit", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°F" }),
+    ("gradi kelvin", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "K" }),
     ("°c", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°C" }),
     ("f", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°F" }),
     ("fahrenheit", UnitDef { kind: UnitKind::Temperature, factor: 1.0, name: "°F" }),
@@ -2028,7 +2034,8 @@ pub fn recent_files(folders: &[PathBuf], limit: usize) -> Vec<(PathBuf, std::tim
     all
 }
 
-/// Ricerca per nome (senza distinzione di maiuscole) nelle cartelle scelte.
+/// Ricerca per nome (senza distinzione di maiuscole) nelle cartelle scelte:
+/// include sia file sia cartelle, con un limite di risultati.
 pub fn search_files(folders: &[PathBuf], needle: &str, limit: usize) -> Vec<PathBuf> {
     let needle = needle.trim().to_lowercase();
     if needle.is_empty() {
@@ -2037,20 +2044,62 @@ pub fn search_files(folders: &[PathBuf], needle: &str, limit: usize) -> Vec<Path
     let mut all = Vec::new();
     let mut visited = 0usize;
     for folder in folders {
-        walk_files(folder, 0, 4, &mut visited, 30_000, &mut all);
+        walk_search(folder, 0, 4, &mut visited, 30_000, &needle, &mut all);
         if visited >= 30_000 {
             break;
         }
     }
-    all.into_iter()
-        .filter(|(path, _)| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().to_lowercase().contains(&needle))
-                .unwrap_or(false)
-        })
-        .map(|(path, _)| path)
-        .take(limit)
-        .collect()
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for path in all {
+        if !unique.contains(&path) {
+            unique.push(path);
+        }
+    }
+    unique.truncate(limit);
+    unique
+}
+
+fn walk_search(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    visited: &mut usize,
+    max_entries: usize,
+    needle: &str,
+    out: &mut Vec<PathBuf>,
+) {
+    if depth > max_depth || *visited >= max_entries {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if *visited >= max_entries {
+            return;
+        }
+        *visited += 1;
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+        if name_text.starts_with('.')
+            || matches!(
+                name_text.as_ref(),
+                "node_modules" | "$RECYCLE.BIN" | "System Volume Information" | "AppData"
+            )
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if name_text.to_lowercase().contains(needle) {
+            out.push(path.clone());
+        }
+        if meta.is_dir() {
+            walk_search(&path, depth + 1, max_depth, visited, max_entries, needle, out);
+        }
+    }
 }
 
 /// Voci per l'elenco dei file: Invio apre il file, Tab → «Apri cartella» apre
@@ -3159,6 +3208,25 @@ mod tests {
         );
         assert_eq!(parse_file_query("file "), None);
         assert_eq!(parse_file_query("ciao"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn conversion_handles_gradi_and_time() {
+        let text = |query: &str| parse_conversion(query).map(|value| value.text);
+        assert_eq!(text("25 gradi in fahrenheit").as_deref(), Some("25 °C = 77 °F"));
+        assert_eq!(text("2 ore in minuti").as_deref(), Some("2 ore = 120 min"));
+    }
+
+    #[test]
+    fn file_search_includes_folders() {
+        let dir = temp_dir("files-folders");
+        let sub = dir.join("Documenti");
+        std::fs::create_dir_all(sub.join("relazione")).unwrap();
+        std::fs::write(sub.join("foto.png"), "x").unwrap();
+        let folders = vec![dir.clone()];
+        let found = search_files(&folders, "relazione", 10);
+        assert!(found.iter().any(|path| path.ends_with("relazione") && path.is_dir()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
