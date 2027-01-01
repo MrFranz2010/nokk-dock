@@ -212,10 +212,10 @@ pub fn download_tinyasr(dir: &Path, on_progress: &dyn Fn(u64, u64)) -> Result<()
 
 /// Normalizza il nome del motore del parlato.
 pub fn speech_engine_from(root: &serde_json::Value) -> String {
-    let value = root
-        .get("voice")
-        .and_then(|voice| voice.get("speech_engine"))
-        .and_then(serde_json::Value::as_str)
+    let voice = root.get("voice");
+    let value = ["speech_engine", "engine", "speechEngine", "stt_engine"]
+        .iter()
+        .find_map(|key| voice.and_then(|value| value.get(*key)).and_then(serde_json::Value::as_str))
         .unwrap_or("default")
         .trim()
         .to_lowercase();

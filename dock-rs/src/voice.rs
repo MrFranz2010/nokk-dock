@@ -113,55 +113,79 @@ impl Default for VoiceConfig {
 impl VoiceConfig {
     pub fn from_value(root: &Value) -> Self {
         let voice = root.get("voice");
-        let stt_url = match voice.and_then(|value| value.get("stt_url")).and_then(Value::as_str) {
-            Some(value) => value.trim().trim_end_matches('/').to_owned(),
-            None => DEFAULT_STT_URL.to_owned(),
+        // Nomi di campo accettati: il codice legge `speech_engine` e
+        // `wake_engine`, ma la vecchia interfaccia del launcher scriveva
+        // `engine`; si accettano anche varianti ragionevoli per compatibilità.
+        fn string_field(voice: Option<&Value>, keys: &[&str]) -> Option<String> {
+            for key in keys {
+                if let Some(value) = voice.and_then(|value| value.get(*key)).and_then(Value::as_str) {
+                    return Some(value.trim().to_owned());
+                }
+            }
+            None
+        }
+        let stt_url_present = ["stt_url", "sttUrl"]
+            .iter()
+            .any(|key| voice.and_then(|value| value.get(*key)).is_some());
+        let stt_url = if stt_url_present {
+            string_field(voice, &["stt_url", "sttUrl"])
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .to_owned()
+        } else {
+            DEFAULT_STT_URL.to_owned()
         };
-        let language = voice
-            .and_then(|value| value.get("language"))
-            .and_then(Value::as_str)
-            .map(|value| value.trim().to_owned())
+        let language = string_field(voice, &["language", "lang"])
+            .filter(|value| !value.is_empty())
             .unwrap_or_else(|| DEFAULT_LANGUAGE.to_owned());
-        let mic = voice
-            .and_then(|value| value.get("mic"))
-            .and_then(Value::as_str)
-            .map(|value| value.trim().to_owned())
+        let mic = string_field(voice, &["mic", "microphone", "mic_name", "microphone_name"])
             .unwrap_or_default();
         let sensitivity = voice
-            .and_then(|value| value.get("sensitivity"))
-            .and_then(Value::as_f64)
+            .and_then(|value| {
+                for key in ["sensitivity", "wake_sensitivity", "sensitivity_wake"] {
+                    if let Some(number) = value.get(key).and_then(Value::as_f64) {
+                        return Some(number);
+                    }
+                }
+                None
+            })
             .map(|value| value.round().clamp(MIN_SENSITIVITY as f64, MAX_SENSITIVITY as f64) as u8)
             .unwrap_or(DEFAULT_SENSITIVITY);
-        let speech_engine = match voice.and_then(|value| value.get("speech_engine")).and_then(Value::as_str) {
-            Some(value) => {
-                let value = value.trim().to_lowercase();
-                if value == "tinyasr" { "tinyasr".to_owned() } else { "default".to_owned() }
-            }
-            None => "default".to_owned(),
-        };
-        let wake_engine = match voice.and_then(|value| value.get("wake_engine")).and_then(Value::as_str) {
-            Some(value) => {
-                let value = value.trim().to_lowercase();
-                if value == "phonlet" { "phonlet".to_owned() } else { "default".to_owned() }
-            }
-            None => "default".to_owned(),
-        };
-        let phonlet_model_path = voice
-            .and_then(|value| value.get("phonlet_model_path"))
-            .and_then(Value::as_str)
-            .map(|value| value.trim().to_owned())
-            .unwrap_or_default();
-        let phonlet_keywords_path = voice
-            .and_then(|value| value.get("phonlet_keywords_path"))
-            .and_then(Value::as_str)
-            .map(|value| value.trim().to_owned())
-            .unwrap_or_default();
-        let phonlet_phrase = voice
-            .and_then(|value| value.get("phonlet_phrase"))
-            .and_then(Value::as_str)
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "hey nokk".to_owned());
+        let speech_raw = string_field(
+            voice,
+            &["speech_engine", "engine", "speechEngine", "stt_engine"],
+        )
+        .unwrap_or_default()
+        .to_lowercase();
+        let speech_engine = if speech_raw == "tinyasr" { "tinyasr".to_owned() } else { "default".to_owned() };
+        let wake_raw = string_field(
+            voice,
+            &["wake_engine", "engine", "wakeEngine", "wake"],
+        )
+        .unwrap_or_default()
+        .to_lowercase();
+        let wake_engine = if wake_raw == "phonlet" { "phonlet".to_owned() } else { "default".to_owned() };
+        let phonlet_model_path = string_field(
+            voice,
+            &["phonlet_model_path", "phonlet_model", "model_path", "phonletModelPath"],
+        )
+        .unwrap_or_default();
+        let phonlet_keywords_path = string_field(
+            voice,
+            &[
+                "phonlet_keywords_path",
+                "phonlet_keywords",
+                "keywords_path",
+                "phonletKeywordsPath",
+            ],
+        )
+        .unwrap_or_default();
+        let phonlet_phrase = string_field(
+            voice,
+            &["phonlet_phrase", "phrase", "wake_phrase_phonlet"],
+        )
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "hey nokk".to_owned());
         Self {
             stt_url,
             language,
@@ -175,6 +199,7 @@ impl VoiceConfig {
         }
     }
 }
+// placeholder old removed
 
 // ---------------------------------------------------------------- WAV
 
@@ -331,6 +356,25 @@ pub fn microphones() -> Vec<String> {
 pub fn mic_in_list(mics: &[String], name: &str) -> bool {
     let wanted = name.trim().to_lowercase();
     !wanted.is_empty() && mics.iter().any(|mic| mic.trim().to_lowercase() == wanted)
+}
+
+/// Risolve il microfono scelto: se manca o non esiste più, torna al
+/// predefinito del sistema (stringa vuota) e un avviso leggibile.
+pub fn resolve_mic(mic: &str, mics: &[String]) -> (String, Option<String>) {
+    let trimmed = mic.trim();
+    if trimmed.is_empty() {
+        return (String::new(), None);
+    }
+    if mic_in_list(mics, trimmed) {
+        return (trimmed.to_owned(), None);
+    }
+    (
+        String::new(),
+        Some(format!(
+            "Microfono '{}' non trovato: uso il predefinito.",
+            trimmed
+        )),
+    )
 }
 
 /// Cambia quando cambiano microfono o sensibilità: l'ascolto in corso si ferma
@@ -1077,7 +1121,7 @@ pub fn wake_match(text: &str, phrase: &str) -> Option<String> {
 
 /// Argomenti della finestra aperta dalla wake word: piccola se è accesa,
 /// altrimenti il vecchio pannello grande.
-fn panel_args(small: bool, question: Option<&str>) -> Vec<String> {
+fn panel_args(small: bool, question: Option<&str>, auto_ask: bool) -> Vec<String> {
     let mut args = vec![if small { "--small-window" } else { "--ask-window" }.to_owned()];
     match question.map(str::trim).filter(|rest| !rest.is_empty()) {
         Some(rest) => {
@@ -1085,7 +1129,9 @@ fn panel_args(small: bool, question: Option<&str>) -> Vec<String> {
             // seguito e si chiude da sola dopo 10 secondi di silenzio.
             args.push("--question".to_owned());
             args.push(rest.to_owned());
-            args.push("--ask".to_owned());
+            if auto_ask {
+                args.push("--ask".to_owned());
+            }
             args.push("--conversation".to_owned());
         }
         None => args.push("--voice".to_owned()),
@@ -1095,9 +1141,9 @@ fn panel_args(small: bool, question: Option<&str>) -> Vec<String> {
 
 /// Apre la finestra vocale (piccola o grande) con la domanda, se è già
 /// stata detta.
-fn launch_panel(question: Option<&str>) {
+fn launch_panel(question: Option<&str>, auto_ask: bool) -> Result<(), String> {
     let Ok(exe) = std::env::current_exe() else {
-        return;
+        return Err("Eseguibile non trovato.".to_owned());
     };
     let config_path = std::env::var("NOKK_DOCK_CONFIG")
         .ok()
@@ -1110,10 +1156,18 @@ fn launch_panel(question: Option<&str>) {
         .unwrap_or(Value::Null);
     let small = crate::small::SmallWindowConfig::from_root(&root).enabled;
     let mut command = std::process::Command::new(exe);
-    command.args(panel_args(small, question));
+    command.args(panel_args(small, question, auto_ask));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // Permette alla finestra figlia di venire in primo piano.
+        unsafe {
+            #[link(name = "user32")]
+            extern "system" {
+                fn AllowSetForegroundWindow(dwProcessId: u32) -> i32;
+            }
+            let _ = AllowSetForegroundWindow(u32::MAX);
+        }
         command.creation_flags(0x0800_0000);
     }
     let spawn_result = command.spawn();
@@ -1139,6 +1193,7 @@ fn launch_panel(question: Option<&str>) {
         .append(true)
         .open(&log_path)
         .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+    spawn_result.map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Suono breve all'attivazione della wake word: nessuna finestra, nessun file.
@@ -1163,6 +1218,24 @@ pub fn wake_beep(audio_enabled: bool) {
     {
         let _ = audio_enabled;
     }
+}
+
+/// Scrive una riga diagnostica in `%APPDATA%\nokk\wake.log`.
+fn append_wake_log(config_path: &std::path::Path, line: &str) {
+    let log_path = config_path
+        .parent()
+        .map(|parent| parent.join("wake.log"))
+        .unwrap_or_else(|| std::path::PathBuf::from("wake.log"));
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let entry = format!("[{timestamp}] {line}\n");
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, entry.as_bytes()));
 }
 
 /// Ascolta in sottofondo la parola di attivazione e apre il pannello vocale.
@@ -1191,8 +1264,6 @@ pub fn spawn_wake_listener() {
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .unwrap_or(Value::Null);
             if !wake_enabled_from(&root) {
-                // Ascolto spento: il microfono resta chiuso; si rilegge spesso
-                // così riaccenderlo fa ripartire subito la wake word.
                 std::thread::sleep(Duration::from_millis(150));
                 continue;
             }
@@ -1203,48 +1274,95 @@ pub fn spawn_wake_listener() {
                 ensure_voice_server(&voice.stt_url);
             }
             if !api.configured() && voice.stt_url.is_empty() {
-                // Senza indirizzo e chiave non si può trascrivere: si riprova
-                // più tardi, senza tenere acceso il microfono.
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
             let phrase = wake_phrase_from(&root);
             let threshold = wake_level(voice.sensitivity);
-            let wav = match record_wake_wav(6.0, 12.0, &voice.mic, threshold) {
+            let mics = microphones();
+            let (mic, mic_warning) = resolve_mic(&voice.mic, &mics);
+            if let Some(warning) = &mic_warning {
+                append_wake_log(&config_path, &format!("avviso microfono: {warning}"));
+            }
+            let wav = match record_wake_wav(6.0, 12.0, &mic, threshold) {
                 Ok(wav) => wav,
-                Err(message) if message.starts_with("Non ho sentito") => continue,
-                Err(_) => {
-                    // Nessun microfono o errore del driver: non si insiste.
+                Err(message) if message.starts_with("Non ho sentito") => {
+                    append_wake_log(
+                        &config_path,
+                        &format!(
+                            "motore_parlato={} motore_wake={} sens={} mic={} esito=nessuna_voce",
+                            voice.speech_engine, voice.wake_engine, voice.sensitivity, voice.mic
+                        ),
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    append_wake_log(
+                        &config_path,
+                        &format!(
+                            "motore_parlato={} motore_wake={} sens={} mic={} esito=errore_microfono ({error})",
+                            voice.speech_engine, voice.wake_engine, voice.sensitivity, voice.mic
+                        ),
+                    );
                     std::thread::sleep(Duration::from_secs(3));
                     continue;
                 }
             };
-            // Se è scelto Phonlet Wake, lo si usa come rilevatore della parola;
-            // se non trova nulla si passa oltre senza trascrivere.
+            // Rilevamento Phonlet, se scelto.
             let mut phonlet_triggered = false;
-            if voice.wake_engine == "phonlet"
-                && crate::phonlet::phonlet_ready(&voice.phonlet_model_path, &voice.phonlet_keywords_path)
-            {
-                match crate::phonlet::phonlet_detects(
-                    &voice.phonlet_model_path,
-                    &voice.phonlet_keywords_path,
-                    voice.sensitivity,
-                    &wav,
-                ) {
-                    Ok(false) => continue,
-                    Err(_) => {}
-                    Ok(true) => phonlet_triggered = true,
+            let mut phonlet_note = String::from("non usato");
+            if voice.wake_engine == "phonlet" {
+                if crate::phonlet::phonlet_ready(&voice.phonlet_model_path, &voice.phonlet_keywords_path) {
+                    match crate::phonlet::phonlet_detects(
+                        &voice.phonlet_model_path,
+                        &voice.phonlet_keywords_path,
+                        voice.sensitivity,
+                        &wav,
+                    ) {
+                        Ok(true) => {
+                            phonlet_triggered = true;
+                            phonlet_note = String::from("scattato");
+                        }
+                        Ok(false) => {
+                            phonlet_note = String::from("non scattato");
+                        }
+                        Err(error) => {
+                            phonlet_note = format!("errore: {error}");
+                        }
+                    }
+                } else {
+                    phonlet_note = String::from("file mancanti");
                 }
+            }
+            if voice.wake_engine == "phonlet"
+                && phonlet_note == "non scattato"
+            {
+                append_wake_log(
+                    &config_path,
+                    &format!(
+                        "motore_parlato={} motore_wake={} sens={} mic={} rilevamento_phonlet={} punteggio=n/d trascrizione=non_eseguita apertura_schedina=no",
+                        voice.speech_engine, voice.wake_engine, voice.sensitivity, voice.mic, phonlet_note
+                    ),
+                );
+                continue;
             }
             // Prima lettura veloce, solo per trovare la parola di attivazione.
             let mut launched = false;
+            let mut transcription_note = String::from("non eseguita");
+            let mut spawn_error: Option<String> = None;
             match transcribe_with_mode(&api, &voice, &wav, false) {
                 Ok(text) => {
+                    transcription_note = if text.trim().is_empty() {
+                        String::from("vuota")
+                    } else {
+                        format!("ok: {}", text.trim())
+                    };
                     if let Some(rest) = wake_match(&text, &phrase) {
+                        // Il beep scatta solo sul rilevamento vero.
+                        let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
+                        wake_beep(audio_enabled);
                         let mut question = rest;
                         if !question.is_empty() {
-                            // C'è già la richiesta: si rilegge la stessa frase
-                            // col modello accurato, così le parole sono fedeli.
                             if let Ok(better) = transcribe_with_mode(&api, &voice, &wav, true) {
                                 if let Some(better_rest) = wake_match(&better, &phrase) {
                                     if !better_rest.is_empty() {
@@ -1253,27 +1371,60 @@ pub fn spawn_wake_listener() {
                                 }
                             }
                         }
-                        launch_panel(Some(&question));
+                        match launch_panel(Some(&question), true) {
+                            Ok(()) => {}
+                            Err(error) => spawn_error = Some(error),
+                        }
+                        launched = true;
+                        std::thread::sleep(Duration::from_secs(5));
+                    } else {
+                        transcription_note.push_str("; wake word non trovata");
+                    }
+                }
+                Err(error) => {
+                    transcription_note = format!("errore: {error}");
+                    if phonlet_triggered {
+                        let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
+                        wake_beep(audio_enabled);
+                        match launch_panel(
+                            Some(&format!("Non riesco a trascrivere: {error}")),
+                            false,
+                        ) {
+                            Ok(()) => {}
+                            Err(spawn) => spawn_error = Some(spawn),
+                        }
                         launched = true;
                         std::thread::sleep(Duration::from_secs(5));
                     }
                 }
-                Err(_) => std::thread::sleep(Duration::from_secs(4)),
             }
-            // Con Phonlet la wake word è già confermata: anche se la
-            // trascrizione non trova la frase (o fallisce), la schedina si
-            // apre lo stesso, in ascolto, così Franz vede che NOKK ha sentito.
             if phonlet_triggered && !launched {
-                launch_panel(None);
+                let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
+                wake_beep(audio_enabled);
+                match launch_panel(None, false) {
+                    Ok(()) => {}
+                    Err(error) => spawn_error = Some(error),
+                }
                 launched = true;
                 std::thread::sleep(Duration::from_secs(5));
             }
-            // Segnale sonoro e stato visibile: solo dopo l'apertura reale.
             if launched {
-                let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
-                wake_beep(audio_enabled);
                 set_wake_listening_active(15);
             }
+            append_wake_log(
+                &config_path,
+                &format!(
+                    "motore_parlato={} motore_wake={} sens={} mic={} rilevamento_phonlet={} punteggio=n/d trascrizione={} apertura_schedina={} spawn_error={}",
+                    voice.speech_engine,
+                    voice.wake_engine,
+                    voice.sensitivity,
+                    voice.mic,
+                    phonlet_note,
+                    transcription_note,
+                    if launched { "si" } else { "no" },
+                    spawn_error.clone().unwrap_or_else(|| "nessuno".to_owned())
+                ),
+            );
         }
     });
 }
@@ -1339,16 +1490,17 @@ mod tests {
 
     #[test]
     fn the_wake_word_opens_the_small_window_unless_it_is_off() {
-        let small = panel_args(true, None);
+        let small = panel_args(true, None, false);
         assert_eq!(small[0], "--small-window");
         assert!(small.iter().any(|arg| arg == "--voice"));
-        let small_question = panel_args(true, Some("che ore sono"));
+
+        let small_question = panel_args(true, Some("che ore sono"), true);
         assert_eq!(small_question[0], "--small-window");
         assert!(small_question.iter().any(|arg| arg == "--ask"));
         assert!(small_question.iter().any(|arg| arg == "--conversation"));
         assert!(small_question.iter().any(|arg| arg == "--question"));
         // Se la finestra piccola è spenta resta il vecchio pannello grande.
-        let big = panel_args(false, None);
+        let big = panel_args(false, None, false);
         assert_eq!(big[0], "--ask-window");
         assert!(!big.iter().any(|arg| arg == "--small-window"));
         let root = json!({ "small_window": { "enabled": false } });
@@ -1452,5 +1604,35 @@ mod tests {
         assert_eq!(wake_match("Ehi Nokk, ciao", &wake_phrase_from(&root)).as_deref(), Some("ciao"));
         assert!(wake_enabled_from(&json!({})));
         assert!(!wake_enabled_from(&json!({ "voice": { "enabled": false } })));
+    }
+
+    #[test]
+    fn missing_microphone_falls_back_to_default() {
+        let mics = vec!["Microfono USB".to_owned()];
+        let (mic, warning) = resolve_mic("Microfono sparito", &mics);
+        assert!(mic.is_empty());
+        assert!(warning.unwrap_or_default().contains("non trovato"));
+        let (mic, warning) = resolve_mic("", &mics);
+        assert!(mic.is_empty());
+        assert!(warning.is_none());
+        let (mic, warning) = resolve_mic("microfono usb", &mics);
+        assert_eq!(mic, "microfono usb");
+        assert!(warning.is_none());
+    }
+
+    #[test]
+    fn voice_config_accepts_compatible_field_names() {
+        let config = VoiceConfig::from_value(&json!({
+            "voice": { "engine": "phonlet", "microphone": "  Mic  ", "wake_sensitivity": 9, "phonlet_model": "m.pwake", "keywords_path": "k.json" }
+        }));
+        assert_eq!(config.wake_engine, "phonlet");
+        assert_eq!(config.mic, "Mic");
+        assert_eq!(config.sensitivity, 9);
+        assert_eq!(config.phonlet_model_path, "m.pwake");
+        assert_eq!(config.phonlet_keywords_path, "k.json");
+
+        let speech = VoiceConfig::from_value(&json!({ "voice": { "engine": "tinyasr" } }));
+        assert_eq!(speech.speech_engine, "tinyasr");
+        assert_eq!(speech.wake_engine, "default");
     }
 }

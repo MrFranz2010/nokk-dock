@@ -24,10 +24,10 @@ fn file_nonempty(path: &Path) -> bool {
 
 /// Normalizza il nome del motore della wake word.
 pub fn wake_engine_from(root: &serde_json::Value) -> String {
-    let value = root
-        .get("voice")
-        .and_then(|voice| voice.get("wake_engine"))
-        .and_then(serde_json::Value::as_str)
+    let voice = root.get("voice");
+    let value = ["wake_engine", "engine", "wakeEngine", "wake"]
+        .iter()
+        .find_map(|key| voice.and_then(|value| value.get(*key)).and_then(serde_json::Value::as_str))
         .unwrap_or("default")
         .trim()
         .to_lowercase();
