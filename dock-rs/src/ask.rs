@@ -644,6 +644,50 @@ fn speak_sentence_blocking(text: &str) {
     if text.trim().is_empty() {
         return;
     }
+    // Legge la scelta corrente da dock.json: se è Kokoro, prova prima quello
+    // e ripiega sulla voce di Windows in caso di errore o assenza.
+    let config_path = crate::api::config_path();
+    let root = std::fs::read_to_string(&config_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let voice = crate::voice::VoiceConfig::from_value(&root);
+    if voice.tts_engine == "kokoro" {
+        let dir = crate::kokoro::kokoro_dir();
+        match crate::kokoro::ensure_kokoro_server(&dir) {
+            Ok(_url) => match crate::kokoro::synthesize(text, &voice.kokoro_voice, voice.kokoro_speed) {
+                Ok(wav) => {
+                    // Salva in un file temporaneo e lo riproduce in modo bloccante.
+                    let temp = std::env::temp_dir().join("nokk-kokoro.wav");
+                    if std::fs::write(&temp, &wav).is_ok() {
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            let path = temp.to_string_lossy().to_string();
+                            let script = format!(
+                                "$p = New-Object System.Media.SoundPlayer '{}'; $p.PlaySync(); $p.Dispose()",
+                                path.replace('\\', "\\\\").replace('\'', "''")
+                            );
+                            let status = std::process::Command::new("powershell")
+                                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                                .creation_flags(0x0800_0000)
+                                .status();
+                            if status.map(|s| s.success()).unwrap_or(false) {
+                                return;
+                            }
+                        }
+                    }
+                    crate::kokoro::append_tts_log(&format!("Kokoro: riproduzione non riuscita, ripiego su Windows."));
+                }
+                Err(error) => {
+                    crate::kokoro::append_tts_log(&format!("Kokoro: {error}; ripiego su Windows."));
+                }
+            },
+            Err(error) => {
+                crate::kokoro::append_tts_log(&format!("Kokoro: {error}; ripiego su Windows."));
+            }
+        }
+    }
     let text = text.to_owned();
     #[cfg(windows)]
     {

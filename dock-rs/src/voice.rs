@@ -86,6 +86,12 @@ pub struct VoiceConfig {
     pub speech_engine: String,
     /// Motore della wake word: "default" o "phonlet".
     pub wake_engine: String,
+    /// Motore della voce per la lettura delle risposte: "windows" o "kokoro".
+    pub tts_engine: String,
+    /// Voce Kokoro (es. if_sara, im_nicola, af_heart).
+    pub kokoro_voice: String,
+    /// Velocità di lettura Kokoro (0.5..2.0).
+    pub kokoro_speed: f32,
     /// Percorso del modello Phonlet Wake (file .pwake).
     pub phonlet_model_path: String,
     /// Percorso del file keywords.json per Phonlet Wake.
@@ -103,6 +109,9 @@ impl Default for VoiceConfig {
             sensitivity: DEFAULT_SENSITIVITY,
             speech_engine: "default".to_owned(),
             wake_engine: "default".to_owned(),
+            tts_engine: "windows".to_owned(),
+            kokoro_voice: "if_sara".to_owned(),
+            kokoro_speed: 1.0,
             phonlet_model_path: String::new(),
             phonlet_keywords_path: String::new(),
             phonlet_phrase: "hey nokk".to_owned(),
@@ -165,6 +174,30 @@ impl VoiceConfig {
         .unwrap_or_default()
         .to_lowercase();
         let wake_engine = if wake_raw == "phonlet" { "phonlet".to_owned() } else { "default".to_owned() };
+        let tts_raw = string_field(
+            voice,
+            &["tts_engine", "ttsEngine", "tts", "voice_engine", "voiceEngine"],
+        )
+        .unwrap_or_default()
+        .to_lowercase();
+        let tts_engine = if tts_raw == "kokoro" { "kokoro".to_owned() } else { "windows".to_owned() };
+        let kokoro_voice = string_field(
+            voice,
+            &["kokoro_voice", "kokoroVoice", "tts_voice", "ttsVoice"],
+        )
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "if_sara".to_owned());
+        let kokoro_speed = voice
+            .and_then(|value| {
+                for key in ["kokoro_speed", "kokoroSpeed", "tts_speed", "ttsSpeed", "speed"] {
+                    if let Some(number) = value.get(key).and_then(Value::as_f64) {
+                        return Some(number);
+                    }
+                }
+                None
+            })
+            .map(|value| (value as f32).clamp(0.5, 2.0))
+            .unwrap_or(1.0);
         let phonlet_model_path = string_field(
             voice,
             &["phonlet_model_path", "phonlet_model", "model_path", "phonletModelPath"],
@@ -193,6 +226,9 @@ impl VoiceConfig {
             sensitivity,
             speech_engine,
             wake_engine,
+            tts_engine,
+            kokoro_voice,
+            kokoro_speed,
             phonlet_model_path,
             phonlet_keywords_path,
             phonlet_phrase,
@@ -1603,5 +1639,17 @@ mod tests {
         let speech = VoiceConfig::from_value(&json!({ "voice": { "engine": "tinyasr" } }));
         assert_eq!(speech.speech_engine, "tinyasr");
         assert_eq!(speech.wake_engine, "default");
+    }
+
+    #[test]
+    fn voice_config_reads_tts_engine_and_kokoro_params() {
+        let cfg = VoiceConfig::from_value(&json!({ "voice": { "tts_engine": "kokoro", "kokoro_voice": "im_nicola", "kokoro_speed": 1.25 } }));
+        assert_eq!(cfg.tts_engine, "kokoro");
+        assert_eq!(cfg.kokoro_voice, "im_nicola");
+        assert!((cfg.kokoro_speed - 1.25).abs() < 0.001);
+        // Sconosciuto: si torna a Windows.
+        let fallback = VoiceConfig::from_value(&json!({ "voice": { "tts_engine": "sconosciuto" } }));
+        assert_eq!(fallback.tts_engine, "windows");
+        assert_eq!(fallback.kokoro_voice, "if_sara");
     }
 }

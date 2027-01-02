@@ -19,6 +19,7 @@ mod boards;
 mod calendar;
 mod capture;
 mod ics;
+mod kokoro;
 mod data;
 mod desktop;
 mod dock;

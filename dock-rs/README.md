@@ -7,7 +7,7 @@ leggono `dock.json`, interrogano l'API di NOKK e disegnano tutto da sole.
 Il dock ha il proprio repository (`nokk-dock`): qui c'è solo questa versione
 Rust, senza il server NOKK.
 
-**Versione corrente:** 0.5.12 — lettura in streaming della risposta, voce senza interruzioni, schedina piccola con testo completo e scroll, nessun beep di attivazione
+**Versione corrente:** 0.5.13 — aggiunto motore vocale Kokoro opzionale (locale, gratuito), ripiego su Windows, download del modello, voce e velocità regolabili
 su Windows: la dock si nasconde quando una finestra copre la sua zona e resta
 visibile sul desktop e quando il mouse è sulla dock.
 
@@ -868,6 +868,31 @@ si accende da `Comportamento → Avvio con Windows`.
 | `src/news.rs` | sezione «Novità»: release e commit di `MrFranz2010/nokk-dock` da GitHub, confronto versioni, cache di 30 minuti in `novita-cache.json`, token facoltativo |
 | `src/received.rs` | sezione «Ricevuti»: lettura di `ricevuti.json` (Telegram), voci nuove contro `ricevuti-visti.json`, controllo della data di modifica ogni 5 secondi, notifiche e azioni per file, link e note |
 | `build.rs` | scrive il commit git nel binario, per la versione nelle impostazioni |
+
+## Voce Kokoro (opzionale)
+
+Kokoro è un motore di lettura locale e gratuito, in alternativa alla voce di
+Windows. Si sceglie in **Impostazioni → Voce → Motore della voce (lettura)**.
+
+- Peso: circa 326 MB (modello) + 28 MB (voci), circa 354 MB in tutto, in
+  `%APPDATA%\nokk\kokoro\`.
+- Serve Python 3.10+ e il pacchetto `kokoro-onnx` (e `numpy`) nel `.venv` di
+  `dock-rs/voice`:
+
+  ```
+  cd dock-rs/voice
+  .venv\Scripts\python.exe -m pip install -r requirements-kokoro.txt
+  ```
+
+- Il download del modello si avvia dal pulsante «Scarica modello» nelle
+  Impostazioni; i file non vengono sovrascritti se già presenti.
+- Voce predefinita italiana: `if_sara` (alternativa maschile `im_nicola`). Se
+  una voce italiana non è disponibile, si usa l'inglese `af_heart`.
+- Velocità regolabile da 0,5 a 2,0.
+- Se Kokoro non è installato, non si avvia o va in errore, la dock ripiega
+  automaticamente sulla voce di Windows e scrive il motivo in
+  `%APPDATA%\nokk\tts.log`.
+- Per tornare a Windows: scegli «Windows (predefinita)» nelle Impostazioni.
 
 ## Test
 

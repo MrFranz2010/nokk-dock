@@ -750,6 +750,8 @@ pub struct Dock {
     /// Download del modello TinyASR in corso.
     tinyasr_download_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     tinyasr_download_progress: Option<Arc<Mutex<(u64, u64)>>>,
+    kokoro_download_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    kokoro_download_progress: Option<Arc<Mutex<(u64, u64)>>>,
     phonlet_download_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     phonlet_download_progress: Option<Arc<Mutex<(u64, u64)>>>,
     /// In attesa dei tasti per la scorciatoia del launcher.
@@ -954,6 +956,8 @@ impl Dock {
             voice_test: None,
             tinyasr_download_rx: None,
             tinyasr_download_progress: None,
+            kokoro_download_rx: None,
+            kokoro_download_progress: None,
             phonlet_download_rx: None,
             phonlet_download_progress: None,
             assistant_state: crate::assistant::AssistantState::Idle,
@@ -2660,6 +2664,43 @@ impl Dock {
         self.phonlet_download_progress = Some(progress);
     }
 
+    fn start_kokoro_download(&mut self) {
+        let progress = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
+        let progress_clone = progress.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::kokoro::download_kokoro(&crate::kokoro::kokoro_dir(), &|done, total| {
+                if let Ok(mut guard) = progress_clone.lock() {
+                    *guard = (done, total);
+                }
+            });
+            let _ = tx.send(result);
+        });
+        self.kokoro_download_rx = Some(rx);
+        self.kokoro_download_progress = Some(progress);
+    }
+
+    fn poll_kokoro_download(&mut self) {
+        let finished = if let Some(rx) = &self.kokoro_download_rx {
+            match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some(Err("Download interrotto.".to_owned())),
+            }
+        } else {
+            None
+        };
+        if let Some(result) = finished {
+            self.kokoro_download_rx = None;
+            self.kokoro_download_progress = None;
+            match result {
+                Ok(()) => self.notice = Some("Modello Kokoro scaricato.".to_owned()),
+                Err(message) => self.notice = Some(message),
+            }
+            crate::voice::notify_settings_changed();
+        }
+    }
+
     fn poll_phonlet_download(&mut self) {
         let finished = if let Some(rx) = &self.phonlet_download_rx {
             match rx.try_recv() {
@@ -4053,6 +4094,7 @@ impl Dock {
                 let voice_cfg = crate::voice::VoiceConfig::from_value(&self.root);
                 let test_running = self.voice_test_running();
                 self.poll_tinyasr_download();
+                self.poll_kokoro_download();
                 self.poll_phonlet_download();
 
                 // Motore del parlato (opzionale): TinyASR on-device, predefinito
@@ -4116,6 +4158,70 @@ impl Dock {
                     }
                     if let Some(error) = crate::speech::last_tinyasr_download_error() {
                         ui.label(RichText::new(format!("Errore download: {error}")).size(8.5).color(palette.muted));
+                    }
+                }
+
+                // Motore della voce (TTS) per la lettura delle risposte.
+                ui.label(RichText::new("Motore della voce (lettura)").size(10.0).color(palette.muted));
+                let mut tts_choice = voice_cfg.tts_engine.clone();
+                egui::ComboBox::from_id_salt("motore-tts")
+                    .selected_text(if tts_choice == "kokoro" { "Kokoro (locale)" } else { "Windows (predefinita)" })
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_value(&mut tts_choice, "windows".to_owned(), "Windows (predefinita)").clicked() {}
+                        if ui.selectable_value(&mut tts_choice, "kokoro".to_owned(), "Kokoro (locale)").clicked() {}
+                    });
+                if tts_choice != voice_cfg.tts_engine {
+                    section(&mut self.root, "voice")["tts_engine"] = Value::String(tts_choice.clone());
+                    self.save();
+                }
+                if tts_choice == "kokoro" {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Voce Kokoro").size(9.0).color(palette.muted));
+                        let mut voice = voice_cfg.kokoro_voice.clone();
+                        let field = ui.add(egui::TextEdit::singleline(&mut voice).desired_width(140.0));
+                        if field.lost_focus() && voice != voice_cfg.kokoro_voice {
+                            section(&mut self.root, "voice")["kokoro_voice"] = Value::String(voice.clone());
+                            self.save();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Velocità").size(9.0).color(palette.muted));
+                        let mut speed_text = format!("{:.2}", voice_cfg.kokoro_speed);
+                        let field = ui.add(egui::TextEdit::singleline(&mut speed_text).desired_width(60.0));
+                        if field.lost_focus() {
+                            let parsed = speed_text.parse::<f32>().unwrap_or(voice_cfg.kokoro_speed);
+                            let clamped = parsed.clamp(0.5, 2.0);
+                            if (clamped - voice_cfg.kokoro_speed).abs() > f32::EPSILON {
+                                section(&mut self.root, "voice")["kokoro_speed"] = Value::from(clamped);
+                                self.save();
+                            }
+                        }
+                    });
+                    let dir = crate::kokoro::kokoro_dir();
+                    let ready = crate::kokoro::kokoro_ready(&dir);
+                    let status_text = if ready {
+                        "Modello Kokoro scaricato e pronto."
+                    } else {
+                        "Modello Kokoro non scaricato: uso Windows."
+                    };
+                    ui.label(RichText::new(status_text).size(9.0).color(palette.muted));
+                    if let Some(progress) = &self.kokoro_download_progress {
+                        if let Ok(guard) = progress.lock() {
+                            let (done, total) = *guard;
+                            if total > 0 {
+                                ui.label(RichText::new(format!("Download: {} / {} MB", done / 1_000_000, total / 1_000_000)).size(9.0).color(palette.muted));
+                            }
+                        }
+                    }
+                    if self.kokoro_download_rx.is_none() {
+                        if chip(ui, "Scarica modello (~354 MB)", false, &palette) {
+                            self.start_kokoro_download();
+                        }
+                    } else {
+                        ui.label(RichText::new("Download in corso…").size(9.0).color(palette.muted));
+                    }
+                    if !ready && self.kokoro_download_rx.is_none() {
+                        ui.label(RichText::new("Modello mancante: uso la voce di Windows.").size(9.0).color(palette.muted));
                     }
                 }
 
