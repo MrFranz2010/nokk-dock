@@ -108,6 +108,8 @@ struct AskApp {
     copied: bool,
     /// Lettura ad alta voce della risposta nella schedina.
     audio_enabled: bool,
+    /// Quanto del testo in streaming è già stato messo in coda alla sintesi.
+    tts_spoken: String,
     auto_ask: bool,
     /// Cattura in corso: il thread manda indietro lo scatto.
     capture: Option<Receiver<Result<crate::capture::Shot, String>>>,
@@ -530,49 +532,195 @@ fn load_texture(ctx: &egui::Context, path: &str) -> Option<(egui::TextureHandle,
 }
 
 /// Legge il testo ad alta voce usando il TTS locale di Windows (SAPI).
-/// Nessuna finestra: PowerShell gira nascosto e si chiude dopo la frase.
+/// Nessuna finestra: PowerShell gira nascosto. Le frasi vanno in coda a un
+/// unico thread di sintesi: una sola voce alla volta, mai sovrapposte.
 fn speak_text(text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    enqueue_tts_text(text);
+}
+
+/// Mette in coda alla sintesi vocale le frasi contenute in `text`.
+/// Un solo thread worker le legge in sequenza, aspettando che finisca
+/// ciascuna prima di passare alla successiva.
+fn enqueue_tts_text(text: &str) {
+    for sentence in split_tts_sentences(text) {
+        enqueue_tts_sentence(sentence);
+    }
+}
+
+/// Spezza il testo in frasi complete, sui punti, i punti esclamativi e
+/// interrogativi (e a capo). Le frasi corte vengono unite per evitare
+/// letture a singhiozzo.
+fn split_tts_sentences(text: &str) -> Vec<String> {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut sentences = Vec::new();
+    let mut current = String::new();
+    for ch in flat.chars() {
+        current.push(ch);
+        if matches!(ch, '.' | '!' | '?') {
+            let trimmed = current.trim().to_owned();
+            if !trimmed.is_empty() {
+                sentences.push(trimmed);
+            }
+            current.clear();
+        }
+    }
+    let tail = current.trim().to_owned();
+    if !tail.is_empty() {
+        if let Some(last) = sentences.last_mut() {
+            // Coda troppo corta: la si accoda all'ultima frase già pronta,
+            // così non resta un monosillabo letto da solo.
+            if tail.chars().count() < 12 {
+                last.push(' ');
+                last.push_str(&tail);
+                return sentences;
+            }
+        }
+        sentences.push(tail);
+    }
+    if sentences.is_empty() {
+        vec![flat]
+    } else {
+        sentences
+    }
+}
+
+/// Coda globale delle frasi da leggere.
+static TTS_QUEUE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static TTS_WORKER_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Avvia il thread worker una sola volta.
+fn ensure_tts_worker() {
+    if TTS_WORKER_STARTED
+        .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
+        .is_ok()
+    {
+        std::thread::spawn(tts_worker_loop);
+    }
+}
+
+/// Thread unico: prende una frase alla volta e la legge fino alla fine,
+/// prima di passare alla successiva. Non si sovrappongono mai due letture.
+fn tts_worker_loop() {
+    loop {
+        let sentence = {
+            let mut queue = match TTS_QUEUE.lock() {
+                Ok(guard) => guard,
+                Err(_) => break,
+            };
+            if queue.is_empty() {
+                None
+            } else {
+                Some(queue.remove(0))
+            }
+        };
+        match sentence {
+            Some(text) => speak_sentence_blocking(&text),
+            None => std::thread::sleep(std::time::Duration::from_millis(40)),
+        }
+    }
+}
+
+/// Mette una frase in coda e assicura che il worker sia attivo.
+fn enqueue_tts_sentence(sentence: String) {
+    if sentence.trim().is_empty() {
+        return;
+    }
+    ensure_tts_worker();
+    if let Ok(mut queue) = TTS_QUEUE.lock() {
+        queue.push(sentence);
+    }
+}
+
+/// Sintesi bloccante di una singola frase: il processo PowerShell aspetta
+/// la fine della lettura prima di terminare. Così la frase non viene tagliata.
+fn speak_sentence_blocking(text: &str) {
     if text.trim().is_empty() {
         return;
     }
     let text = text.to_owned();
     #[cfg(windows)]
     {
-        std::thread::spawn(move || {
-            use std::os::windows::process::CommandExt;
-            // Sceglie una voce italiana migliore (Elsa/Isabella) se presente,
-            // poi regola ritmo e volume. Il testo arriva dalla variabile d'ambiente
-            // per evitare problemi di virgolette nella riga di comando.
-            let script = r#"
-                Add-Type -AssemblyName System.Speech
-                $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-                $preferred = @('Elsa', 'Isabella')
-                $voice = $null
-                foreach ($name in $preferred) {
-                    $match = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Name -like "*$name*" } | Select-Object -First 1
-                    if ($match) { $voice = $match.VoiceInfo.Name; break }
-                }
-                if (-not $voice) {
-                    $match = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'it*' } | Select-Object -First 1
-                    if ($match) { $voice = $match.VoiceInfo.Name }
-                }
-                if ($voice) { $s.SelectVoice($voice) }
-                $s.Rate = 1
-                $s.Volume = 100
-                $s.Speak($env:NOKK_TTS_TEXT)
-                $s.Dispose()
-            "#;
-            let _ = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-                .env("NOKK_TTS_TEXT", &text)
-                .creation_flags(0x0800_0000)
-                .status();
-        });
+        use std::os::windows::process::CommandExt;
+        let script = r#"
+            Add-Type -AssemblyName System.Speech
+            $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+            $preferred = @('Elsa', 'Isabella')
+            $voice = $null
+            foreach ($name in $preferred) {
+                $match = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Name -like "*$name*" } | Select-Object -First 1
+                if ($match) { $voice = $match.VoiceInfo.Name; break }
+            }
+            if (-not $voice) {
+                $match = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'it*' } | Select-Object -First 1
+                if ($match) { $voice = $match.VoiceInfo.Name }
+            }
+            if ($voice) { $s.SelectVoice($voice) }
+            $s.Rate = 1
+            $s.Volume = 100
+            $s.Speak($env:NOKK_TTS_TEXT)
+            $s.Dispose()
+        "#;
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+            .env("NOKK_TTS_TEXT", &text)
+            .creation_flags(0x0800_0000)
+            .status();
     }
     #[cfg(not(windows))]
     {
         let _ = text;
     }
+}
+
+/// Stato della lettura in streaming per una richiesta.
+/// Traccia quanta parte del testo è già stata messa in coda.
+pub fn enqueue_tts_delta(spoken: &mut String, full: &str) {
+    if full.chars().count() <= spoken.chars().count() {
+        return;
+    }
+    let suffix: String = full.chars().skip(spoken.chars().count()).collect();
+    let mut to_enqueue: Vec<String> = Vec::new();
+    let mut consumed_chars = 0usize;
+    // Ricalcola sul suffisso originale, frase per frase.
+    let mut current = String::new();
+    for ch in suffix.chars() {
+        current.push(ch);
+        if matches!(ch, '.' | '!' | '?') {
+            let trimmed = current.trim().to_owned();
+            if !trimmed.is_empty() {
+                to_enqueue.push(trimmed);
+            }
+            consumed_chars += current.chars().count();
+            current.clear();
+        }
+    }
+    // `current` (eventuale frase incompleta) non viene accodata ora.
+    for sentence in to_enqueue {
+        enqueue_tts_sentence(sentence);
+    }
+    // Aggiorna `spoken` per includere le frasi complete appena accodate.
+    let new_spoken_chars = spoken.chars().count() + consumed_chars;
+    *spoken = full.chars().take(new_spoken_chars).collect();
+}
+
+/// Accoda il resto del testo rimasto non letto (fine della risposta).
+pub fn enqueue_tts_remainder(spoken: &mut String, full: &str) {
+    if full.chars().count() <= spoken.chars().count() {
+        spoken.clear();
+        return;
+    }
+    let remainder: String = full.chars().skip(spoken.chars().count()).collect();
+    if !remainder.trim().is_empty() {
+        enqueue_tts_sentence(remainder.trim().to_owned());
+    }
+    spoken.clear();
 }
 
 impl AskApp {
@@ -663,6 +811,7 @@ impl AskApp {
             busy: false,
             copied: false,
             audio_enabled,
+            tts_spoken: String::new(),
             auto_ask: args.ask_now,
             capture: None,
             capturing: false,
@@ -746,6 +895,7 @@ impl AskApp {
         self.busy = true;
         self.pending = Some(text.clone());
         self.streaming = None;
+        self.tts_spoken.clear();
         self.attachment = None;
         self.question.clear();
         self.follow_up = false;
@@ -802,7 +952,10 @@ impl AskApp {
                 Ok(AskEvent::Status(text)) => self.status = text,
                 Ok(AskEvent::Partial(text)) => {
                     self.status = format!("NOKK sta scrivendo… {} caratteri", text.chars().count());
-                    self.streaming = Some(text);
+                    self.streaming = Some(text.clone());
+                    if self.audio_enabled {
+                        enqueue_tts_delta(&mut self.tts_spoken, &text);
+                    }
                 }
                 Ok(AskEvent::Fallback) => {
                     self.fallback_pending = true;
@@ -814,7 +967,7 @@ impl AskApp {
                     self.history.push(("assistant".to_owned(), text.clone()));
                     self.history = self.history.split_off(self.history.len().saturating_sub(12));
                     let answer = if self.small {
-                        crate::small::compact_text(&text, self.small_cfg.answer_limit())
+                        crate::small::compact_text(&text, usize::MAX)
                     } else {
                         text.clone()
                     };
@@ -828,7 +981,9 @@ impl AskApp {
                     self.busy = false;
                     self.has_reply = true;
                     if crate::small::should_speak(self.audio_enabled, &answer) {
-                        speak_text(&answer);
+                        enqueue_tts_remainder(&mut self.tts_spoken, &answer);
+                    } else {
+                        self.tts_spoken.clear();
                     }
                     self.idle_deadline = None;
                     self.follow_up = self.conversation_mode;
@@ -851,6 +1006,7 @@ impl AskApp {
                     });
                     self.streaming = None;
                     self.busy = false;
+                    self.tts_spoken.clear();
                     self.idle_deadline = None;
                     self.follow_up = self.conversation_mode;
                     self.approval = None;
@@ -1990,8 +2146,14 @@ impl AskApp {
             }
             match &self.streaming {
                 Some(text) => {
-                    let answer = crate::small::compact_text(text, self.small_cfg.answer_limit());
-                    body.label(RichText::new(answer).size(13.0).color(palette.text));
+                    egui::ScrollArea::vertical()
+                        .max_height(body_rect.height().max(40.0))
+                        .show(&mut body, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).size(13.0).color(palette.text))
+                                    .wrap(),
+                            );
+                        });
                 }
                 None => {
                     body.label(RichText::new("Sta pensando…").size(12.0).color(palette.muted));
@@ -2011,13 +2173,19 @@ impl AskApp {
                     body.label(RichText::new(format!("Tu: {question}")).size(11.5).color(palette.muted));
                 }
             }
-            let answer = crate::small::compact_text(&exchange.answer, self.small_cfg.answer_limit());
             let color = if exchange.error {
                 palette.danger
             } else {
                 palette.text
             };
-            body.label(RichText::new(answer).size(13.5).color(color));
+            egui::ScrollArea::vertical()
+                .max_height(body_rect.height().max(40.0))
+                .show(&mut body, |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&exchange.answer).size(13.5).color(color))
+                            .wrap(),
+                    );
+                });
         } else {
             let status = crate::small::compact_text(&self.status, self.small_cfg.answer_limit());
             body.label(RichText::new(status).size(12.0).color(palette.muted));
@@ -2401,5 +2569,37 @@ mod tests {
             &ExtensionOutput::Error("Errore dell'estensione: boom".to_owned()),
         );
         assert_eq!(error, "Errore dell'estensione: boom");
+    }
+
+    #[test]
+    fn tts_splits_text_into_complete_sentences() {
+        let parts = split_tts_sentences("Prima frase. Seconda frase! Terza?");
+        assert_eq!(parts, vec!["Prima frase.", "Seconda frase!", "Terza?"]);
+        // Senza punteggiatura resta una sola frase.
+        assert_eq!(split_tts_sentences("testo unico senza punto"), vec!["testo unico senza punto"]);
+        // Testo vuoto: nessuna frase.
+        assert!(split_tts_sentences("   ").is_empty());
+    }
+
+    #[test]
+    fn tts_delta_enqueues_only_complete_sentences_without_duplicates() {
+        let mut spoken = String::new();
+        // Primo pezzo: solo una frase completa.
+        enqueue_tts_delta(&mut spoken, "Ciao. Come");
+        assert_eq!(spoken, "Ciao.");
+        // Secondo pezzo: arriva la punteggiatura della seconda frase.
+        enqueue_tts_delta(&mut spoken, "Ciao. Come stai?");
+        assert_eq!(spoken, "Ciao. Come stai?");
+        // Nessun nuovo testo: niente di nuovo.
+        let before = spoken.clone();
+        enqueue_tts_delta(&mut spoken, "Ciao. Come stai?");
+        assert_eq!(spoken, before);
+    }
+
+    #[test]
+    fn tts_remainder_reads_the_tail_once() {
+        let mut spoken = String::from("Ciao. ");
+        enqueue_tts_remainder(&mut spoken, "Ciao. Come stai");
+        assert!(spoken.is_empty());
     }
 }

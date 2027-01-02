@@ -351,4 +351,12 @@ mod tests {
         assert_eq!(SmallWindowConfig::from_root(&saved), config);
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn compact_text_keeps_the_whole_answer_when_it_fits() {
+        let answer = "Questa è la risposta completa, senza tagli.";
+        assert_eq!(compact_text(answer, 1000), answer);
+        // Nessun troncamento: il testo completo resta disponibile per la schedina.
+        assert!(!compact_text(answer, 1000).ends_with('…'));
+    }
 }

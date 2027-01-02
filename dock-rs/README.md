@@ -7,7 +7,7 @@ leggono `dock.json`, interrogano l'API di NOKK e disegnano tutto da sole.
 Il dock ha il proprio repository (`nokk-dock`): qui c'è solo questa versione
 Rust, senza il server NOKK.
 
-**Versione corrente:** 0.5.10 — wake word Phonlet apre la schedina, beep e stato «Ti ascolto…», dock visibile durante l'ascolto
+**Versione corrente:** 0.5.12 — lettura in streaming della risposta, voce senza interruzioni, schedina piccola con testo completo e scroll, nessun beep di attivazione
 su Windows: la dock si nasconde quando una finestra copre la sua zona e resta
 visibile sul desktop e quando il mouse è sulla dock.
 

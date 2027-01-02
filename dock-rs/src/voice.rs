@@ -1196,30 +1196,6 @@ fn launch_panel(question: Option<&str>, auto_ask: bool) -> Result<(), String> {
     spawn_result.map(|_| ()).map_err(|error| error.to_string())
 }
 
-/// Suono breve all'attivazione della wake word: nessuna finestra, nessun file.
-/// Rispetta il mute della schedina (passare `audio_enabled`).
-pub fn wake_beep(audio_enabled: bool) {
-    if !audio_enabled {
-        return;
-    }
-    #[cfg(windows)]
-    {
-        std::thread::spawn(|| {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn Beep(dwFreq: u32, dwDur: u32) -> i32;
-            }
-            unsafe {
-                let _ = Beep(880, 120);
-            }
-        });
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = audio_enabled;
-    }
-}
-
 /// Scrive una riga diagnostica in `%APPDATA%\nokk\wake.log`.
 fn append_wake_log(config_path: &std::path::Path, line: &str) {
     let log_path = config_path
@@ -1358,9 +1334,6 @@ pub fn spawn_wake_listener() {
                         format!("ok: {}", text.trim())
                     };
                     if let Some(rest) = wake_match(&text, &phrase) {
-                        // Il beep scatta solo sul rilevamento vero.
-                        let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
-                        wake_beep(audio_enabled);
                         let mut question = rest;
                         if !question.is_empty() {
                             if let Ok(better) = transcribe_with_mode(&api, &voice, &wav, true) {
@@ -1384,8 +1357,6 @@ pub fn spawn_wake_listener() {
                 Err(error) => {
                     transcription_note = format!("errore: {error}");
                     if phonlet_triggered {
-                        let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
-                        wake_beep(audio_enabled);
                         match launch_panel(
                             Some(&format!("Non riesco a trascrivere: {error}")),
                             false,
@@ -1399,8 +1370,6 @@ pub fn spawn_wake_listener() {
                 }
             }
             if phonlet_triggered && !launched {
-                let audio_enabled = crate::small::SmallWindowConfig::from_root(&root).audio;
-                wake_beep(audio_enabled);
                 match launch_panel(None, false) {
                     Ok(()) => {}
                     Err(error) => spawn_error = Some(error),
