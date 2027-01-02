@@ -3455,6 +3455,8 @@ struct LauncherApp {
     placed_pos: Option<egui::Pos2>,
     settings_dirty: bool,
     settings_save_at: Option<Instant>,
+    settings_desktop_log: Vec<crate::desktop::LogEntry>,
+    settings_extensions: Vec<crate::extensions::Extension>,
     had_focus: bool,
     opened_at: Instant,
     scroll_to_selected: bool,
@@ -3612,6 +3614,8 @@ impl LauncherApp {
             placed_pos: None,
             settings_dirty: false,
             settings_save_at: None,
+            settings_desktop_log: Vec::new(),
+            settings_extensions: Vec::new(),
             had_focus: false,
             opened_at: Instant::now(),
             scroll_to_selected: false,
@@ -3945,6 +3949,12 @@ impl LauncherApp {
             });
             self.pending_confirm = None;
         }
+        // Carica una sola volta per apertura le liste pesanti (log e
+        // estensioni), così il disegno non legge il disco a ogni fotogramma.
+        self.settings_desktop_log = crate::desktop::recent_log(&self.config_path, 8);
+        let disabled = crate::extensions::ExtensionsConfig::from_root(&self.root).disabled.clone();
+        let ext_dir = crate::extensions::extensions_dir(&self.config_path);
+        self.settings_extensions = crate::extensions::discover_extensions(&ext_dir, &disabled);
         ctx.request_repaint();
     }
 
@@ -4202,16 +4212,20 @@ impl LauncherApp {
 
                 // Estensioni rimozione
                 ui.label(egui::RichText::new("Estensioni (rimozione)").size(12.0).strong());
-                let ext_dir = crate::extensions::extensions_dir(&self.config_path);
                 let config = crate::extensions::ExtensionsConfig::from_root(&self.root);
-                let extensions = crate::extensions::discover_extensions(&ext_dir, &config.disabled);
-                for ext in &extensions {
+                let mut removed = false;
+                for ext in &self.settings_extensions {
                     ui.horizontal(|ui| {
                         ui.label(&ext.manifest.title);
                         if ui.button("Rimuovi").clicked() {
                             let _ = std::fs::remove_dir_all(&ext.dir);
+                            removed = true;
                         }
                     });
+                }
+                if removed {
+                    let ext_dir = crate::extensions::extensions_dir(&self.config_path);
+                    self.settings_extensions = crate::extensions::discover_extensions(&ext_dir, &config.disabled);
                 }
                 ui.add_space(8.0);
 
@@ -4270,7 +4284,7 @@ impl LauncherApp {
 
                 // Controllo desktop log
                 ui.label(egui::RichText::new("Controllo desktop").size(12.0).strong());
-                let entries = crate::desktop::recent_log(&self.config_path, 8);
+                let entries = &self.settings_desktop_log;
                 if entries.is_empty() {
                     ui.label("Nessuna azione registrata.");
                 } else {

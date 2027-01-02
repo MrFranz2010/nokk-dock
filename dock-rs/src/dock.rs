@@ -18,6 +18,26 @@ use crate::data::{self, Snapshot, WeatherSettings};
 use crate::small::{SmallDensity, SmallPosition, SmallSize, SmallWindowConfig};
 
 const PANEL_RADIUS: u8 = 23;
+
+/// Scrive una riga in dock.log accanto al config, per misurare i frame lenti.
+fn append_dock_log(config_path: &std::path::Path, line: &str) {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    let log_path = config_path
+        .parent()
+        .map(|parent| parent.join("dock.log"))
+        .unwrap_or_else(|| std::path::PathBuf::from("dock.log"));
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let entry = format!("[{timestamp}] {line}\n");
+    let _ = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .and_then(|mut file| file.write_all(entry.as_bytes()));
+}
 /// Misure di partenza, poi sovrascritte da `layout` in `dock.json`.
 const DEFAULT_COMPACT: Vec2 = Vec2::new(376.0, 46.0);
 const DEFAULT_EXPANDED: Vec2 = Vec2::new(560.0, 306.0);
@@ -5350,6 +5370,19 @@ impl eframe::App for Dock {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Misura semplice: tempo tra due fotogrammi, loggato se supera 30 ms.
+        static FRAME_START: std::sync::Mutex<Option<Instant>> =
+            std::sync::Mutex::new(None);
+        let now = Instant::now();
+        if let Ok(mut guard) = FRAME_START.lock() {
+            if let Some(prev) = *guard {
+                let ms = now.duration_since(prev).as_millis();
+                if ms > 30 {
+                    append_dock_log(&self.config_path, &format!("frame lento: {} ms", ms));
+                }
+            }
+            *guard = Some(now);
+        }
         for action in crate::native::poll_tray() {
             match action {
                 crate::native::TrayAction::Toggle => {

@@ -622,7 +622,7 @@ fn tts_worker_loop() {
         };
         match sentence {
             Some(text) => speak_sentence_blocking(&text),
-            None => std::thread::sleep(std::time::Duration::from_millis(40)),
+            None => std::thread::sleep(std::time::Duration::from_millis(10)),
         }
     }
 }
@@ -776,6 +776,15 @@ impl AskApp {
         let small = args.small;
         let small_cfg = crate::small::SmallWindowConfig::from_root(&root);
         let audio_enabled = small_cfg.audio;
+        if audio_enabled {
+            let voice = crate::voice::VoiceConfig::from_value(&root);
+            if voice.tts_engine == "kokoro" {
+                std::thread::spawn(|| {
+                    let dir = crate::kokoro::kokoro_dir();
+                    let _ = crate::kokoro::ensure_kokoro_server(&dir);
+                });
+            }
+        }
         let palette = if small {
             Palette::from_dock(&root)
         } else {
@@ -940,6 +949,22 @@ impl AskApp {
         self.pending = Some(text.clone());
         self.streaming = None;
         self.tts_spoken.clear();
+        if self.audio_enabled {
+            // Tiene caldo il servizio Kokoro (se selezionato) così la prima
+            // frase non aspetta l'avvio del modello.
+            std::thread::spawn(|| {
+                let config_path = crate::api::config_path();
+                let root = std::fs::read_to_string(&config_path)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .unwrap_or(serde_json::Value::Null);
+                let voice = crate::voice::VoiceConfig::from_value(&root);
+                if voice.tts_engine == "kokoro" {
+                    let dir = crate::kokoro::kokoro_dir();
+                    let _ = crate::kokoro::ensure_kokoro_server(&dir);
+                }
+            });
+        }
         self.attachment = None;
         self.question.clear();
         self.follow_up = false;
