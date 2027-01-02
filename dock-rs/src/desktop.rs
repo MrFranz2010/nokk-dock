@@ -276,7 +276,13 @@ pub fn recent_log(config_path: &Path, limit: usize) -> Vec<LogEntry> {
 // ---------------------------------------------------------------- lettura comandi
 
 fn compact(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '(' | ')' | '…'))
+        .trim()
+        .to_owned()
 }
 
 fn strip_prefix_ci<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
@@ -540,7 +546,7 @@ pub fn parse(input: &str) -> Option<Request> {
                     summary: format!("Aprire il sito {url}"),
                 });
             }
-            let name = strip_article(target);
+            let name = crate::launcher::trim_trailing_punctuation(strip_article(target));
             return Some(Request {
                 action: Action::OpenApp {
                     name: name.to_owned(),
@@ -1783,9 +1789,32 @@ mod win {
     }
 
     fn open_app(name: &str) -> Result<String, String> {
-        let raw = strip_article(name);
+        let raw = crate::launcher::trim_trailing_punctuation(strip_article(name));
         if raw.is_empty() {
             return Err("Indica quale app aprire.".to_owned());
+        }
+        if raw.eq_ignore_ascii_case("spotify") {
+            #[cfg(windows)]
+            {
+                if crate::native::shell_open_no_ui("spotify:") {
+                    return Ok("Spotify".to_owned());
+                }
+                let mut candidates = Vec::new();
+                if let Ok(value) = std::env::var("APPDATA") {
+                    candidates.push(format!("{}\\Spotify\\Spotify.exe", value));
+                }
+                if let Ok(value) = std::env::var("LOCALAPPDATA") {
+                    candidates.push(format!("{}\\Microsoft\\WindowsApps\\Spotify.exe", value));
+                }
+                for path in candidates {
+                    if std::path::Path::new(&path).exists()
+                        && crate::native::shell_open_no_ui(&path)
+                    {
+                        return Ok("Spotify".to_owned());
+                    }
+                }
+            }
+            return Err("Spotify non risulta installato.".to_owned());
         }
         let key = raw.to_lowercase();
         let known: Option<(&str, &str)> = match key.as_str() {
@@ -1826,22 +1855,17 @@ mod win {
             return Ok(key);
         }
         if Path::new(raw).exists() {
-            let verb = wide("open");
-            let file = wide(raw);
-            let result = unsafe {
-                ShellExecuteW(
-                    std::ptr::null_mut(),
-                    verb.as_ptr(),
-                    file.as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    1,
-                )
-            };
-            if result as isize > 32 {
+            #[cfg(windows)]
+            {
+                if crate::native::shell_open_no_ui(raw) {
+                    return Ok(raw.to_owned());
+                }
+                return Err(format!("Non riesco ad aprire «{raw}»."));
+            }
+            #[cfg(not(windows))]
+            {
                 return Ok(raw.to_owned());
             }
-            return Err(format!("Non riesco ad aprire «{raw}»."));
         }
         let mut command = Command::new("cmd");
         command
@@ -1866,22 +1890,17 @@ mod win {
         {
             return Err("Indirizzo web non valido: servono http:// o https://.".to_owned());
         }
-        let verb = wide("open");
-        let file = wide(value);
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                verb.as_ptr(),
-                file.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-            )
-        };
-        if result as isize > 32 {
+        #[cfg(windows)]
+        {
+            if crate::native::shell_open_no_ui(value) {
+                Ok(value.to_owned())
+            } else {
+                Err(format!("Non riesco ad aprire l'indirizzo {value}."))
+            }
+        }
+        #[cfg(not(windows))]
+        {
             Ok(value.to_owned())
-        } else {
-            Err(format!("Non riesco ad aprire l'indirizzo {value}."))
         }
     }
 
@@ -2731,5 +2750,24 @@ mod tests {
         assert!(name_score("Mario", "Maro Rossi").0 >= 65.0);
         assert!(name_score("Mario", "Giulia Bianchi").0 < 65.0);
         assert_eq!(display_name("Mario Rossi 12:30"), "Mario Rossi");
+    }
+
+    #[test]
+    fn open_app_command_ignores_trailing_punctuation() {
+        for phrase in ["apri spotify.", "apri spotify!", "apri  spotify", "apri spotify,"] {
+            assert_eq!(
+                parse(phrase).unwrap().action,
+                Action::OpenApp {
+                    name: "spotify".to_owned()
+                },
+                "{phrase}"
+            );
+        }
+        assert_eq!(
+            parse("Apri Spotify!").unwrap().action,
+            Action::OpenApp {
+                name: "Spotify".to_owned()
+            }
+        );
     }
 }

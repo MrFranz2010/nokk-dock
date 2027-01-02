@@ -7,7 +7,7 @@ leggono `dock.json`, interrogano l'API di NOKK e disegnano tutto da sole.
 Il dock ha il proprio repository (`nokk-dock`): qui c'è solo questa versione
 Rust, senza il server NOKK.
 
-**Versione corrente:** 0.5.13 — aggiunto motore vocale Kokoro opzionale (locale, gratuito), ripiego su Windows, download del modello, voce e velocità regolabili
+**Versione corrente:** 0.5.14 — corretta apertura delle app con punteggiatura finale, Spotify via URI con ripiego, nessuna finestra di errore di sistema
 su Windows: la dock si nasconde quando una finestra copre la sua zona e resta
 visibile sul desktop e quando il mouse è sulla dock.
 

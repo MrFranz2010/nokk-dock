@@ -697,11 +697,12 @@ pub fn parse_playlist(query: &str) -> Option<String> {
 
 /// Testo di filtro per le app: «apri chrome» o «app chrome» → «chrome».
 pub fn app_prefix(query: &str) -> Option<String> {
-    let raw = query.trim();
-    let lower = raw.to_lowercase();
+    let normalized = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = normalized.to_lowercase();
     for prefix in ["apri l'app ", "apri app ", "apri applicazione ", "apri ", "app ", "lancia ", "avvia "] {
         if lower.starts_with(prefix) {
-            let rest = raw[prefix.len()..].trim();
+            let rest = normalized[prefix.len()..].trim();
+            let rest = trim_trailing_punctuation(rest);
             if !rest.is_empty() {
                 return Some(rest.to_owned());
             }
@@ -2702,13 +2703,27 @@ pub fn read_clipboard() -> Option<String> {
     }
 }
 
+/// Toglie la punteggiatura finale da un nome o da un argomento, senza toccare
+/// percorsi o estensioni reali (che non finiscono con punteggiatura).
+pub fn trim_trailing_punctuation(value: &str) -> String {
+    value
+        .trim()
+        .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '(' | ')' | '…'))
+        .trim()
+        .to_owned()
+}
+
 /// Apre un indirizzo, un file o una cartella con il programma predefinito.
 /// Su Windows passa da Windows stesso: niente `cmd`, quindi `&` e `%` nei
 /// percorsi o negli indirizzi non vengono interpretati come comandi.
 pub(crate) fn open_target(target: &str) -> Result<(), String> {
+    let target = trim_trailing_punctuation(target).trim().to_owned();
+    if target.is_empty() {
+        return Err("Destinazione mancante.".to_owned());
+    }
     #[cfg(windows)]
     {
-        if crate::native::shell_open(target) {
+        if crate::native::shell_open_no_ui(&target) {
             Ok(())
         } else {
             Err(format!("Non riesco ad aprire «{target}»."))
@@ -2716,7 +2731,7 @@ pub(crate) fn open_target(target: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let argv = open_url_command(target, current_platform());
+        let argv = open_url_command(&target, current_platform());
         spawn_detached(&argv)
     }
 }
@@ -7258,5 +7273,13 @@ mod tests {
         assert!(sections.contains(&"Voce"));
         assert!(sections.contains(&"Estensioni"));
         assert!(sections.len() >= 8);
+    }
+
+    #[test]
+    fn app_prefix_trims_trailing_punctuation_and_spaces() {
+        assert_eq!(app_prefix("apri  Spotify."), Some("Spotify".to_owned()));
+        assert_eq!(app_prefix("Apri Spotify!"), Some("Spotify".to_owned()));
+        assert_eq!(trim_trailing_punctuation("notepad.exe."), "notepad.exe");
+        assert_eq!(trim_trailing_punctuation("C:\\app\\tool.exe"), "C:\\app\\tool.exe");
     }
 }

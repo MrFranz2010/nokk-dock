@@ -205,6 +205,26 @@ mod sys {
             directory: *const u16,
             show: i32,
         ) -> isize;
+        pub fn ShellExecuteExW(pExecInfo: *mut ShellExecuteInfo) -> i32;
+    }
+
+    #[repr(C)]
+    pub struct ShellExecuteInfo {
+        pub cb_size: u32,
+        pub f_mask: u32,
+        pub hwnd: *mut c_void,
+        pub lp_verb: *const u16,
+        pub lp_file: *const u16,
+        pub lp_parameters: *const u16,
+        pub lp_directory: *const u16,
+        pub n_show: i32,
+        pub h_inst_app: usize,
+        pub lp_id_list: *mut c_void,
+        pub lp_class: *const u16,
+        pub hkey_class: *mut c_void,
+        pub dw_hot_key: u32,
+        pub h_icon_or_monitor: *mut c_void,
+        pub h_process: *mut c_void,
     }
 
     #[link(name = "gdi32")]
@@ -1590,6 +1610,38 @@ pub fn shell_open(target: &str) -> bool {
         )
     };
     result > 32
+}
+
+/// Come `shell_open`, ma senza finestra di errore di sistema: se l'apertura
+/// fallisce restituisce false e l'errore viene gestito dall'interfaccia.
+#[cfg(windows)]
+pub fn shell_open_no_ui(target: &str) -> bool {
+    const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
+    const SW_SHOWNORMAL: i32 = 1;
+    let wide = |text: &str| -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    };
+    let verb = wide("open");
+    let file = wide(target);
+    let mut info = sys::ShellExecuteInfo {
+        cb_size: core::mem::size_of::<sys::ShellExecuteInfo>() as u32,
+        f_mask: SEE_MASK_FLAG_NO_UI,
+        hwnd: std::ptr::null_mut(),
+        lp_verb: verb.as_ptr(),
+        lp_file: file.as_ptr(),
+        lp_parameters: std::ptr::null(),
+        lp_directory: std::ptr::null(),
+        n_show: SW_SHOWNORMAL,
+        h_inst_app: 0,
+        lp_id_list: std::ptr::null_mut(),
+        lp_class: std::ptr::null(),
+        hkey_class: std::ptr::null_mut(),
+        dw_hot_key: 0,
+        h_icon_or_monitor: std::ptr::null_mut(),
+        h_process: std::ptr::null_mut(),
+    };
+    let ok = unsafe { sys::ShellExecuteExW(&mut info) != 0 };
+    ok && info.h_inst_app > 32
 }
 
 /// Copia testo negli appunti di Windows (UTF-16). Serve anche quando la
