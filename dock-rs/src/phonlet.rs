@@ -127,7 +127,12 @@ pub fn download_phonlet_engine(dir: &Path, on_progress: &dyn Fn(u64, u64)) -> Re
     }
     let _ = fs::remove_file(&zip_path);
     download_file(PHONLET_MODEL_URL, &dir.join("phonlet-wake-en-1.pwake"), on_progress)?;
-    download_file(PHONLET_KEYWORDS_URL, &dir.join("phonlet-wake-en-1-keywords.json"), on_progress)?;
+    // Non sovrascrivere un keywords.json già presente: contiene la frase scelta
+    // dall'utente (es. «hey nokk») e il file inglese di esempio la cancellerebbe.
+    let keywords_path = dir.join("phonlet-wake-en-1-keywords.json");
+    if !file_nonempty(&keywords_path) {
+        download_file(PHONLET_KEYWORDS_URL, &keywords_path, on_progress)?;
+    }
     Ok(())
 }
 

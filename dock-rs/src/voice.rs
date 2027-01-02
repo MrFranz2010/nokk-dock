@@ -1163,7 +1163,7 @@ fn launch_panel(question: Option<&str>, auto_ask: bool) -> Result<(), String> {
         // Permette alla finestra figlia di venire in primo piano.
         unsafe {
             #[link(name = "user32")]
-            extern "system" {
+            unsafe extern "system" {
                 fn AllowSetForegroundWindow(dwProcessId: u32) -> i32;
             }
             let _ = AllowSetForegroundWindow(u32::MAX);
