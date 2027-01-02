@@ -7,7 +7,7 @@ leggono `dock.json`, interrogano l'API di NOKK e disegnano tutto da sole.
 Il dock ha il proprio repository (`nokk-dock`): qui c'è solo questa versione
 Rust, senza il server NOKK.
 
-**Versione corrente:** 0.5.14 — corretta apertura delle app con punteggiatura finale, Spotify via URI con ripiego, nessuna finestra di errore di sistema
+**Versione corrente:** 0.5.15 — corretti 4 errori di tipo nel codice Windows di desktop.rs (build release torna a compilare)
 su Windows: la dock si nasconde quando una finestra copre la sua zona e resta
 visibile sul desktop e quando il mouse è sulla dock.
 
@@ -893,6 +893,19 @@ Windows. Si sceglie in **Impostazioni → Voce → Motore della voce (lettura)**
   automaticamente sulla voce di Windows e scrive il motivo in
   `%APPDATA%\nokk\tts.log`.
 - Per tornare a Windows: scegli «Windows (predefinita)» nelle Impostazioni.
+
+## Build e test (obbligatori prima di ogni push)
+
+Prima di fare commit/push su `main`, eseguire sempre:
+
+```
+cargo test
+cargo build --release
+```
+
+Entrambi devono terminare senza errori. Il codice specifico di Windows va
+compilato anche sul ramo `main` (non solo su Linux), quindi verificare i
+percorsi `#[cfg(windows)]` prima di pushare.
 
 ## Test
 

@@ -1854,11 +1854,11 @@ mod win {
                 .map_err(|error| format!("Non riesco ad aprire {raw}: {error}"))?;
             return Ok(key);
         }
-        if Path::new(raw).exists() {
+        if Path::new(&raw).exists() {
             #[cfg(windows)]
             {
-                if crate::native::shell_open_no_ui(raw) {
-                    return Ok(raw.to_owned());
+                if crate::native::shell_open_no_ui(&raw) {
+                    return Ok(raw.clone());
                 }
                 return Err(format!("Non riesco ad aprire «{raw}»."));
             }
@@ -1869,7 +1869,7 @@ mod win {
         }
         let mut command = Command::new("cmd");
         command
-            .args(["/c", "start", "", raw])
+            .args(["/c", "start", "", &raw])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1880,7 +1880,7 @@ mod win {
                     "App non conosciuta: {raw}. Puoi indicare notepad, calcolatrice, paint, esplora file, chrome, edge, whatsapp, spotify, telegram, discord, impostazioni oppure il percorso completo."
                 )
             })?;
-        Ok(base_name(raw))
+        Ok(base_name(&raw))
     }
 
     fn open_url(url: &str) -> Result<String, String> {
